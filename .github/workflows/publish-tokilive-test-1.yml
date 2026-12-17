@@ -1,0 +1,44 @@
+name: Publish TokiLive Test.1
+on:
+  push:
+    branches: [release-staging/tokilive-test-1]
+permissions: {}
+concurrency:
+  group: tokilive-test-1
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: fe951e56f53cea0ee2be9e77f2c2bbc729c78c49
+      VALIDATED_RUN: '49977964975'
+    steps:
+      - name: Validate run and prepare portable package
+        shell: bash
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$VALIDATED_RUN"
+          gh api "$run" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .name == "Windows WinUI"'
+          gh run download "$VALIDATED_RUN" --repo "$GITHUB_REPOSITORY" --name TokiLive-0.1.7-windows --dir validated
+          unzip -tq validated/TokiLive-0.1.7.zip
+          unzip -Z1 validated/TokiLive-0.1.7.zip > entries.txt
+          grep -Eq '(^|/)Tokilive\.exe$' entries.txt
+          grep -Eq '(^|/)resources\.pri$' entries.txt
+          install -m644 validated/TokiLive-0.1.7.zip TokiLive-Test.1-Windows-x64-portable.zip
+          sha256sum TokiLive-Test.1-Windows-x64-portable.zip > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish prerelease without touching Latest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          Windows x64 便携测试版。请解压到单独目录运行，不要覆盖正式版目录。当前测试版与正式版共用本地设置。
+          EOF
+          gh release create Test.1 TokiLive-Test.1-Windows-x64-portable.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --title "Test.1" --prerelease --latest=false --notes-file notes.md
+          curl -fsSL --retry 3 --retry-all-errors --max-time 160 "https://github.com/$GITHUB_REPOSITORY/releases/download/Test.1/TokiLive-Test.1-Windows-x64-portable.zip" -o downloaded.zip
+          printf '%s  %s\n' "$(cut -d' ' -f1 SHA256SUMS)" downloaded.zip | sha256sum -c
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/Test.1" | jq -e '.prerelease and (.draft | not)'
