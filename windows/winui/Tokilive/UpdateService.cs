@@ -48,7 +48,7 @@ public static class UpdateService
             DateTimeOffset? ownPublished = null;
             foreach (var rel in list.RootElement.EnumerateArray())
             {
-                if (!rel.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String) continue;
+                if (rel.ValueKind != JsonValueKind.Object || !rel.TryGetProperty("tag_name", out var tag) || tag.ValueKind != JsonValueKind.String) continue;
                 if (tag.GetString()?.Trim().TrimStart('v', 'V') != ownVersion) continue;
                 if (rel.TryGetProperty("published_at", out var pub) && pub.ValueKind == JsonValueKind.String
                     && DateTimeOffset.TryParse(pub.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
@@ -167,14 +167,14 @@ public static class UpdateService
 
     // 缺字段或类型不对的 asset 直接跳过，不抛异常。
     static string? AssetName(JsonElement asset)
-        => asset.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() : null;
+        => asset.ValueKind == JsonValueKind.Object && asset.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() : null;
 
     // 读 draft / prerelease 这类布尔字段：缺字段或不是布尔值时返回 false，
     // 调用方把该发行版整个跳过。
     static bool TryFlag(JsonElement el, string name, out bool value)
     {
         value = false;
-        if (!el.TryGetProperty(name, out var prop)) return false;
+        if (el.ValueKind != JsonValueKind.Object || !el.TryGetProperty(name, out var prop)) return false;
         if (prop.ValueKind == JsonValueKind.True) { value = true; return true; }
         return prop.ValueKind == JsonValueKind.False;
     }
@@ -187,13 +187,16 @@ public static class UpdateService
     // 普通 exe 安装器都漏掉，而且 zip 一被挑中就会被当安装程序打开。
     static JsonElement? Pick(JsonElement assets, string tag)
     {
+        var expectedVersion = tag.TrimStart('v', 'V');
+        if (!System.Text.RegularExpressions.Regex.IsMatch(expectedVersion, @"\A[0-9]+(?:\.[0-9]+){1,3}(?:-[a-z][a-z0-9.]*)?\z", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return null;
+        var filename = @"\ATokiLive-" + System.Text.RegularExpressions.Regex.Escape(expectedVersion) + @"(?:-setup|-portable)?\.(?:exe|zip|msix|msixbundle)\z";
         JsonElement? setup = null, msix = null, installer = null, portableExe = null, zip = null;
         foreach (var asset in assets.EnumerateArray())
         {
             var name = AssetName(asset) ?? "";
             // Accept the Native WinUI and legacy desktop artifact conventions, never arbitrary ZIPs.
             if (!System.Text.RegularExpressions.Regex.IsMatch(name,
-                @"\ATokiLive-[0-9]+(?:\.[0-9]+){1,3}(?:-[a-z][a-z0-9.]*)?\.(?:exe|zip|msix|msixbundle)\z",
+                filename,
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
                 continue;
             if (!asset.TryGetProperty("state", out var status) || status.ValueKind != JsonValueKind.String || status.GetString() != "uploaded") continue;
