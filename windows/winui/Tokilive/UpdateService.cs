@@ -56,6 +56,7 @@ public static class UpdateService
                 break;
             }
             JsonElement? best = null;
+            JsonElement? bestAsset = null;
             string bestVersion = "";
             foreach (var rel in list.RootElement.EnumerateArray())
             {
@@ -82,7 +83,16 @@ public static class UpdateService
                     _ => channel == "stable" && Compare(version, ownVersion) > 0,
                 };
                 if (!eligible) continue;
-                if (best == null || CompareRelease(version, bestVersion) > 0) { best = rel; bestVersion = version; }
+                // Do not let an Android-only or unrelated release hide a valid Windows update.
+                if (!rel.TryGetProperty("assets", out var candidateAssets) || candidateAssets.ValueKind != JsonValueKind.Array) continue;
+                var candidateAsset = Pick(candidateAssets, tag.GetString()!);
+                if (candidateAsset == null) continue;
+                if (best == null || CompareRelease(version, bestVersion) > 0)
+                {
+                    best = rel;
+                    bestAsset = candidateAsset;
+                    bestVersion = version;
+                }
             }
             if (best == null) { state.UpdateMessage = "已经是最新版 " + AppState.Version + "。"; return; }
             var release = best.Value;
@@ -94,7 +104,7 @@ public static class UpdateService
                 if (char.IsHighSurrogate(LatestNotes[^1])) LatestNotes = LatestNotes[..^1];
             }
             if (!release.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array) { state.UpdateMessage = "发现新版本，但没有 Windows 安装包。"; return; }
-            var asset = Pick(assets);
+            var asset = bestAsset;
             if (asset == null) { state.UpdateMessage = "发现新版本，但没有 Windows 安装包。"; return; }
             var name = AssetName(asset.Value) ?? "setup.exe";
             var versionName = release.TryGetProperty("tag_name", out var tagName) && tagName.ValueKind == JsonValueKind.String ? tagName.GetString() : bestVersion;
@@ -175,12 +185,22 @@ public static class UpdateService
     // > 便携版 zip。1.2.0 的 pickAsset 也是按类型挑，不是谁先出现挑谁；
     // 以前 setup ?? zip 会把“-setup.exe”和便携版 zip 之外的 msix、
     // 普通 exe 安装器都漏掉，而且 zip 一被挑中就会被当安装程序打开。
-    static JsonElement? Pick(JsonElement assets)
+    static JsonElement? Pick(JsonElement assets, string tag)
     {
         JsonElement? setup = null, msix = null, installer = null, portableExe = null, zip = null;
         foreach (var asset in assets.EnumerateArray())
         {
             var name = AssetName(asset) ?? "";
+            // Accept the Native WinUI and legacy desktop artifact conventions, never arbitrary ZIPs.
+            if (!System.Text.RegularExpressions.Regex.IsMatch(name,
+                @"\ATokiLive-[0-9]+(?:\.[0-9]+){1,3}(?:-[a-z][a-z0-9.]*)?\.(?:exe|zip|msix|msixbundle)\z",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+                continue;
+            if (!asset.TryGetProperty("state", out var status) || status.ValueKind != JsonValueKind.String || status.GetString() != "uploaded") continue;
+            if (!asset.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number || !id.TryGetInt64(out var assetId) || assetId <= 0) continue;
+            if (!asset.TryGetProperty("browser_download_url", out var target) || target.ValueKind != JsonValueKind.String ||
+                !string.Equals(target.GetString(), $"https://github.com/{Repo}/releases/download/{Uri.EscapeDataString(tag)}/{name}", StringComparison.OrdinalIgnoreCase))
+                continue;
             if (name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase)) setup ??= asset;
             else if (name.EndsWith(".msix", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".msixbundle", StringComparison.OrdinalIgnoreCase)) msix ??= asset;
             else if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))

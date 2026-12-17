@@ -20,7 +20,7 @@
         <!-- IsTitleBarAutoPaddingEnabled 关掉：顶栏已经在上面单独占了 32px，
              再垫一层标题栏高度会把页眉顶出视口。ItemInvoked 和 SelectionChanged
              都走同一套翻页，底栏齿轮不依赖选中项变化也能打开。 -->
-        <NavigationView Grid.Row="1" x:Name="Nav" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" IsTitleBarAutoPaddingEnabled="False" PaneDisplayMode="Auto" SelectionChanged="Nav_SelectionChanged" ItemInvoked="Nav_ItemInvoked" OpenPaneLength="200" CompactPaneLength="48">
+        <NavigationView Grid.Row="1" x:Name="Nav" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" IsTitleBarAutoPaddingEnabled="False" PaneDisplayMode="LeftCompact" SelectionChanged="Nav_SelectionChanged" ItemInvoked="Nav_ItemInvoked" OpenPaneLength="196" CompactPaneLength="52">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="连接" Tag="conn"><NavigationViewItem.Icon><SymbolIcon Symbol="Link"/></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="弹幕面板" Tag="danmaku"><NavigationViewItem.Icon><SymbolIcon Symbol="Message"/></NavigationViewItem.Icon></NavigationViewItem>
