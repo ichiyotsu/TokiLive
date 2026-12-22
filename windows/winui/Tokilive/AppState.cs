@@ -197,7 +197,7 @@ public sealed class AppState : INotifyPropertyChanged
     string miniLayout = "h";
     // 默认开：WinUI 1.3.1 一直显示互动气泡，默认关会让现有用户升级后
     // 气泡突然消失（行为回归）。1.2.0 迁移仍以 Electron 的值（默认关）为准。
-    bool miniPills = true;
+    bool miniPills = false;
     double miniLifetime = 6;
     int miniMax = 5;
     string routeEnter = "mini";

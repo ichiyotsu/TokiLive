@@ -23,6 +23,9 @@ internal static class OverlayWindowPolicy
         Func<T, DateTimeOffset> time, Func<T, double> lifetime, int cap) =>
         source.Where(item => !Expired(time(item), now, lifetime(item))).TakeLast(Math.Max(1, cap)).ToList();
 
+    public static (int Width, int Height) LivePreset(string layout, bool pills) =>
+        layout == "v" ? (150, pills ? 340 : 120) : (460, pills ? 280 : 60);
+
     public static bool Vertical(string layout, int width, int height) =>
         layout == "v" || (layout == "auto" && height > 0 && width / (double)height <= 1.8);
 }

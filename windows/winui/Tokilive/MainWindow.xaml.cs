@@ -533,9 +533,13 @@ public sealed partial class MainWindow : Window
         s.TtsVolume = VolumeSlider.Value;
         s.TtsVoice = VoiceBox.SelectedItem as string ?? "";
         s.ShowLive = LiveSwitch.IsOn;
+        var oldMiniLayout = s.MiniLayout;
+        var oldMiniPills = s.MiniPills;
         s.MiniStats = MiniStatsSwitch.IsOn;
         s.MiniLayout = ComboValue(MiniLayoutBox) ?? s.MiniLayout;
         s.MiniPills = MiniPillsSwitch.IsOn;
+        if (oldMiniLayout != s.MiniLayout || oldMiniPills != s.MiniPills)
+            _live.ResetLiveLayoutBounds();
         s.MiniLifetime = MiniLifetimeBox.Value;
         s.MiniMax = (int)MiniMaxBox.Value;
         s.RouteEnter = ComboValue(RouteEnterBox) ?? s.RouteEnter;

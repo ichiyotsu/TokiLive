@@ -97,15 +97,15 @@ public sealed partial class OverlayWindow : Window
             Kind.Lyrics => (state.LyricX, state.LyricY, state.LyricW, state.LyricH),
             _ => (state.DanmakuX, state.DanmakuY, state.DanmakuW, state.DanmakuH)
         };
-        if (w < 200 || h < 80)
+        var minWidth = _kind == Kind.Live ? 100 : 200;
+        var minHeight = _kind == Kind.Live ? 40 : 80;
+        if (w < minWidth || h < minHeight)
         {
             x = 80 + (int)_kind * 40;
             y = 80;
-            // 1.2.0 的实时窗默认是 460x60 的横条（miniLayout 'h'），
-            // 1.3.1 默认给了 420x160 的竖卡片，数字只占一行、下面全是空的。
-            // 弹幕窗默认 420x640（1.2.0），1.3.1 的 420x280 装不下 8 条卡片。
-            w = _kind == Kind.Lyrics ? 760 : _kind == Kind.Live ? 460 : 420;
-            h = _kind == Kind.Live ? (state.MiniPills ? 142 : 64) : _kind == Kind.Lyrics ? 120 : 640;
+            var preset = OverlayWindowPolicy.LivePreset(state.MiniLayout, state.MiniPills);
+            w = _kind == Kind.Lyrics ? 760 : _kind == Kind.Live ? preset.Width : 420;
+            h = _kind == Kind.Live ? preset.Height : _kind == Kind.Lyrics ? 120 : 640;
         }
         // 1.2.0 恢复窗口位置时会钳制到当前显示器工作区；1.3.1 不做，
         // 换显示器/改分辨率后窗口可能落在屏外找不回来。
@@ -119,6 +119,32 @@ public sealed partial class OverlayWindow : Window
         }
         catch { /* 拿不到显示器信息就按原坐标放 */ }
         AppWindow.MoveAndResize(new global::Windows.Graphics.RectInt32(x, y, w, h));
+    }
+
+    public void ResetLiveLayoutBounds()
+    {
+        if (_kind != Kind.Live) return;
+        var state = AppState.Current;
+        var preset = OverlayWindowPolicy.LivePreset(state.MiniLayout, state.MiniPills);
+        var scale = Root.XamlRoot?.RasterizationScale ?? 1d;
+        var position = AppWindow.Position;
+        int x = position.X, y = position.Y;
+        int w = (int)Math.Round(preset.Width * scale), h = (int)Math.Round(preset.Height * scale);
+        try
+        {
+            var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(
+                AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
+            w = Math.Min(w, area.Width);
+            h = Math.Min(h, area.Height);
+            x = Math.Clamp(x, area.X, area.X + area.Width - w);
+            y = Math.Clamp(y, area.Y, area.Y + area.Height - h);
+        }
+        catch { /* The display may disappear while Windows changes monitors. */ }
+        AppWindow.MoveAndResize(new global::Windows.Graphics.RectInt32(x, y, w, h));
+        state.LiveX = x;
+        state.LiveY = y;
+        state.LiveW = w;
+        state.LiveH = h;
     }
 
     public void Remember()

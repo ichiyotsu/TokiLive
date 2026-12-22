@@ -21,6 +21,8 @@ Check(!OverlayWindowPolicy.Expired(now.AddSeconds(-6), now, 6), "interaction sta
 Check(OverlayWindowPolicy.Expired(now.AddSeconds(-7), now, 6), "interaction expires after six seconds");
 Check(!OverlayWindowPolicy.Vertical("auto", 460, 64) && OverlayWindowPolicy.Vertical("auto", 210, 160), "auto orientation follows actual viewport");
 Check(OverlayWindowPolicy.Vertical("v", 460, 64), "explicit orientation wins over ratio");
+Check(OverlayWindowPolicy.LivePreset("h", false) == (460, 60), "original compact horizontal window");
+Check(OverlayWindowPolicy.LivePreset("v", true) == (150, 340), "original vertical window gains room for interactions");
 var blank = new OverlayStats();
 Check(OverlayStats.Format(blank.Likes) == "—", "missing metric does not masquerade as zero");
 Check(blank.AddDanmaku().AddDanmaku().Danmaku == 2, "stats count each real event independently of filtering");

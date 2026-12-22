@@ -1,8 +1,11 @@
 # Overlay behavior parity
 
 Reference: public v0.1.0 source tag and the corresponding checksum-verified
-Windows portable asset. The old source includes both the Electron overlay and
-a WinUI project. The branch retains Test's current WinUI 3 and Android
+Windows portable asset. Its inner NSIS payload contains Electron and
+`resources/app.asar`; the portable file was unpacked, not executed.
+Its bundled overlay is not byte-identical to the Git tag, so retention, fade,
+cap, count batching, labels and the realtime bounds were checked in the bundled
+implementation. The tagged source also includes a WinUI project. The branch retains Test's current WinUI 3 and Android
 Codesign surfaces, independent Test identifiers, configuration and update lane.
 
 - Port from the older standalone overlay: preserve existing cards on new events,
@@ -15,6 +18,9 @@ Codesign surfaces, independent Test identifiers, configuration and update lane.
   from measured concurrent viewers; a reported zero is shown as zero.
   The native realtime window adjusts to resizing and can show explicitly marked
   sample statistics without feeding them into the live session or OBS data.
+  The original 460×60 and 150×120 presets return for horizontal and vertical
+  layouts; turning on interactions adds 220 DIP, while saved bounds are kept
+  on startup. New installs start with the original stats-only panel.
 - Android follows the newest ID rather than list length, including after the
   rolling list hits its cap. Reading older rows pauses auto-follow and offers
   a “回到最新弹幕” action. Sample statistics are labeled.
