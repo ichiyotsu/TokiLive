@@ -16,6 +16,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     val messages = mutableStateListOf<LiveMsg>()
     var room by mutableStateOf(prefs.getString("room", "") ?: "")
     var connected by mutableStateOf(false); private set
+    var demoMode by mutableStateOf(false); private set
     var themeMode by mutableIntStateOf(prefs.getInt("theme", 0))   // 0 跟随系统 1 浅色 2 深色
     var dynamicColor by mutableStateOf(prefs.getBoolean("dynamic", true))
     var maxItems by mutableIntStateOf(prefs.getInt("max", 200))
@@ -26,8 +27,8 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     init { viewModelScope.launch { client.messages.collect { m -> if (show[m.type] != false) { messages.add(m); if (messages.size > maxItems) messages.removeRange(0, messages.size - maxItems) } } } }
     fun save() = prefs.edit().putString("room", room).putInt("theme", themeMode).putBoolean("dynamic", dynamicColor).putInt("max", maxItems).putString("cookie", client.cookie)
         .apply { show.forEach { (k, v) -> putBoolean("show.$k", v) } }.apply()
-    fun toggle() { if (connected) { client.stop(); connected = false } else if (room.isNotBlank()) { save(); messages.clear(); client.start(viewModelScope, room.filter(Char::isDigit)); connected = true } }
-    fun demo() { messages.clear(); messages.addAll(demoMessages()); client.stats.value = LiveStats(51162, 1234, 10289, "11.9万人看过") }
+    fun toggle() { if (connected) { client.stop(); connected = false } else if (room.isNotBlank()) { demoMode = false; save(); messages.clear(); client.start(viewModelScope, room.filter(Char::isDigit)); connected = true } }
+    fun demo() { demoMode = true; messages.clear(); messages.addAll(demoMessages()); client.stats.value = LiveStats(51162, 1234, 10289, "11.9万人看过") }
     fun startQr() = viewModelScope.launch {
         qrText = "正在获取二维码…"
         runCatching { withContext(Dispatchers.IO) { client.qrGenerate() } }.onSuccess { (url, key) -> qr = url; qrText = "请用哔哩哔哩 App 扫码"

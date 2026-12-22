@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     double _lastBgOpacity = -1;
     bool _dragSubscribed;
     DispatcherTimer? _refreshTimer;
+    int _refreshPending;
     DispatcherTimer? _z;
     DispatcherTimer? _sample;
     DispatcherTimer? _lyricTimer;
@@ -110,7 +111,12 @@ public sealed partial class MainWindow : Window
         // 原来每次都全量重建卡片；现在 100ms 内只刷最后一次。
         // 1 秒过期定时器和 ShowPlayer 还是直接刷，不走防抖。
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-        _refreshTimer.Tick += (_, _) => { _refreshTimer.Stop(); RefreshCards(); };
+        _refreshTimer.Tick += (_, _) =>
+        {
+            _refreshTimer.Stop();
+            Interlocked.Exchange(ref _refreshPending, 0);
+            RefreshCards();
+        };
         LiveService.Lines.CollectionChanged += (_, _) => ScheduleRefresh();
         LiveService.Pills.CollectionChanged += (_, _) => ScheduleRefresh();
         LiveService.StatsChanged += () => ScheduleRefresh();
@@ -156,7 +162,10 @@ public sealed partial class MainWindow : Window
         // 弹幕 30 秒、实时窗互动 6 秒后过期，但没有新消息就不会有人触发
         // 重绘，所以每秒只在确实有东西过期时才重绘一次。
         _expire = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _expire.Tick += (_, _) => { if (LiveService.HasExpired()) RefreshCards(); };
+        _expire.Tick += (_, _) =>
+        {
+            if (_danmaku.HasRenderedExpiry() || _live.HasRenderedExpiry()) RefreshCards();
+        };
         _expire.Start();
         _seekTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         _seekTimer.Tick += async (_, _) =>
@@ -171,10 +180,18 @@ public sealed partial class MainWindow : Window
 
     void ScheduleRefresh()
     {
-        // _refreshTimer 在构造里建好；LoadForm/RefreshCards 期间还不会有人调它。
-        if (_refreshTimer == null) { App.UI(RefreshCards); return; }
-        _refreshTimer.Stop();
-        _refreshTimer.Start();
+        // Start this UI timer on its dispatcher. Do not restart its deadline on
+        // every event: an active room must still paint during an endless burst.
+        if (Interlocked.Exchange(ref _refreshPending, 1) != 0) return;
+        App.UI(() =>
+        {
+            if (_refreshTimer != null) _refreshTimer.Start();
+            else
+            {
+                Interlocked.Exchange(ref _refreshPending, 0);
+                RefreshCards();
+            }
+        });
     }
 
     // #29/#32 托盘菜单接线：NativeWin 只发事件，真正的动作都在这里。
@@ -585,7 +602,7 @@ public sealed partial class MainWindow : Window
         // 手打 hex 合法时也把选择器和色块同步过去；非法时 SyncOneColor
         // 会跳过，选择器保持原样。_syncingColor 保证这里不会循环触发 Pull。
         SyncColorPickers();
-        RefreshCards();
+        RefreshCards(resetVisuals: true);
         OverlayUrl.Text = ObsServer.OverlayUrl;
         MiniUrl.Text = ObsServer.MiniUrl;
         if (!_tray) TaskbarSwitch.IsOn = false;
@@ -788,27 +805,29 @@ public sealed partial class MainWindow : Window
             // 采样失败（拿不到屏幕像素）时用 AdaptiveManual 兜底，和 1.2.0
             // adaptive.js 一样：'light' = 背景按亮的算、用深字；'dark' = 反过来。
             var fallbackDarkText = AppState.Current.AdaptiveManual != "dark";
-            if (OverlayWindow.DarkText != fallbackDarkText) { OverlayWindow.DarkText = fallbackDarkText; RefreshCards(); }
+            if (OverlayWindow.DarkText != fallbackDarkText) { OverlayWindow.DarkText = fallbackDarkText; RefreshCards(resetVisuals: true); }
             else RefreshTexts();
             return;
         }
         // 只有算出来的值真变了才重建卡片，免得每 2 秒无故重建一次；
         // 状态文字每 2 秒照常刷（连接状态就靠这个推到界面上）。
-        if (OverlayWindow.DarkText != light.Value) { OverlayWindow.DarkText = light.Value; RefreshCards(); }
+        if (OverlayWindow.DarkText != light.Value) { OverlayWindow.DarkText = light.Value; RefreshCards(resetVisuals: true); }
         else RefreshTexts();
     }
 
-    void RefreshCards()
+    void RefreshCards(bool resetVisuals = false)
     {
-        _danmaku.Render();
-        _live.Render();
+        _danmaku.Render(resetVisuals);
+        _live.Render(resetVisuals);
         RefreshTexts();
     }
 
     void RefreshTexts()
     {
+        var stats = MiniDemoSwitch.IsOn ? OverlayWindow.PreviewStats : LiveService.Stats;
+        var audience = stats.Audience;
         MiniPreviewText.Text = AppState.Current.MiniStats
-            ? $"点赞 {LiveService.Likes} · 弹幕 {LiveService.Danmaku} · 在线 {LiveService.Online}"
+            ? (MiniDemoSwitch.IsOn ? "示例 · " : "") + $"点赞 {OverlayStats.Format(stats.Likes)} · 弹幕 {OverlayStats.Format(stats.Danmaku)} · {audience.Caption} {audience.Value}"
             : "数据栏已隐藏（实时窗设置里可打开）";
         StatusText.Text = AppState.Current.Status;
         AccountText.Text = AppState.Current.Account;
@@ -990,6 +1009,13 @@ public sealed partial class MainWindow : Window
         if (tag == "fullyrics") RenderFullLyrics();
     }
 
+    void MiniDemo_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _live.SetStatsPreview(MiniDemoSwitch.IsOn);
+        RefreshTexts();
+    }
+
     void ShowFeedback(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
     {
         OperationFeedback.Severity = severity;
@@ -1007,6 +1033,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         OperationFeedback.IsOpen = false;
+        MiniDemoSwitch.IsOn = false;
         AppState.Current.Room = room;
         LiveService.Connect(room);
     }

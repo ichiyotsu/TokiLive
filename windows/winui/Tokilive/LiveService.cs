@@ -47,8 +47,34 @@ public static class LiveService
     // 没有任何事件通知界面，MainWindow 只订阅了 Lines/Pills 的
     // CollectionChanged，所以实况窗数字要等下一条弹幕来了才刷新。
     public static event Action? StatsChanged;
-    public static int Likes, Danmaku, Online;
-    public static string Watched = "";
+    static readonly object StatsLock = new();
+    static OverlayStats _stats = new();
+    internal static OverlayStats Stats { get { lock (StatsLock) return _stats; } }
+    public static long? Likes => Stats.Likes;
+    public static long? Danmaku => Stats.Danmaku;
+    public static long? Online => Stats.Online;
+    public static string Watched => Stats.Watched;
+    static void UpdateStats(Func<OverlayStats, OverlayStats> update)
+    {
+        lock (StatsLock)
+        {
+            var next = update(_stats);
+            if (next == _stats) return;
+            _stats = next;
+        }
+        StatsChanged?.Invoke();
+    }
+
+    static long? ReadCount(JsonElement data, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(name, out var value)) continue;
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var numeric) && numeric >= 0) return numeric;
+            if (value.ValueKind == JsonValueKind.String && long.TryParse(value.GetString(), out var parsed) && parsed >= 0) return parsed;
+        }
+        return null;
+    }
 
     // 对齐 1.2.0 的默认值：弹幕 lifetime 30 秒，实时窗互动 miniLifetime 6 秒。
     // 这两个数现在直接读 AppState（设置页可改）：DanmakuLifetime 0 = 不消失，
@@ -73,9 +99,6 @@ public static class LiveService
             : baseLifetime;
     }
 
-    public static bool HasExpired() =>
-        Lines.TakeLast(Math.Max(1, AppState.Current.MaxMessages)).Any(l => IsExpired(l, LifetimeOf(l))) ||
-        Pills.TakeLast(Math.Max(1, AppState.Current.MiniMax)).Any(l => IsExpired(l, PillLifetime.TotalSeconds));
 
     static readonly HttpClient Http = new(new HttpClientHandler { UseCookies = false }) { Timeout = TimeSpan.FromSeconds(20) };
     static readonly int[] Mixin = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52];
@@ -272,8 +295,7 @@ public static class LiveService
             Report("正在解析房间号…");
             // #19：每次（重）连都把统计清零（1.2.0 main.js connect() 里 stats = {}），
             // 并通知界面清空数字。
-            Likes = 0; Danmaku = 0; Online = 0; Watched = "";
-            StatsChanged?.Invoke();
+            UpdateStats(_ => new());
             var id = new string(roomText.Where(char.IsDigit).ToArray());
             var init = await GetJson("https://api.live.bilibili.com/room/v1/Room/room_init?id=" + id, AppState.Current.Cookie);
             if (init.RootElement.GetProperty("code").GetInt32() != 0) throw new InvalidOperationException("直播间不存在");
@@ -475,7 +497,7 @@ public static class LiveService
                     medalColor = HexColor(med[4].GetInt32());
             }
             if (ArrAt(info, 7) is { } g && g.ValueKind == JsonValueKind.Number) guard = g.GetInt32();
-            Danmaku++;
+            UpdateStats(stats => stats.AddDanmaku());
             PushLine(new ChatLine { Type = "danmaku", Name = name, Text = text, Face = face, Emote = emote, MedalName = medalName, MedalLevel = medalLevel, MedalColor = medalColor, Admin = admin, GuardLevel = guard });
             if (AppState.Current.TtsEnabled) SpeechService.Speak(name + "说" + text);
         }
@@ -542,18 +564,20 @@ public static class LiveService
         }
         else if (cmd == "LIKE_INFO_V3_UPDATE" && root.TryGetProperty("data", out var like))
         {
-            Likes = like.TryGetProperty("click_count", out var clicks) ? clicks.GetInt32() : Likes;
-            StatsChanged?.Invoke();
+            if (ReadCount(like, "click_count", "total_likes") is long count)
+                UpdateStats(stats => stats with { Likes = count });
         }
         else if ((cmd == "ONLINE_RANK_COUNT" || cmd == "ONLINE_RANK_V2") && root.TryGetProperty("data", out var online))
         {
-            Online = online.TryGetProperty("online_count", out var oc) ? oc.GetInt32() : online.TryGetProperty("count", out var cc) ? cc.GetInt32() : Online;
-            StatsChanged?.Invoke();
+            if (ReadCount(online, "online_count", "online_num", "count") is long count)
+                UpdateStats(stats => stats with { Online = count });
         }
         else if (cmd == "WATCHED_CHANGE" && root.TryGetProperty("data", out var watched))
         {
-            Watched = watched.TryGetProperty("text_large", out var t) ? t.GetString() ?? Watched : Watched;
-            StatsChanged?.Invoke();
+            var text = GetStr(watched, "text_large");
+            if (text.Length == 0) text = GetStr(watched, "text_small");
+            if (text.Length == 0 && ReadCount(watched, "num") is long count) text = OverlayStats.Format(count);
+            if (text.Length > 0) UpdateStats(stats => stats with { Watched = text });
         }
     }
 

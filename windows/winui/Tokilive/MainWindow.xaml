@@ -363,7 +363,10 @@
                         </Border>
                         <TextBlock Text="迷你预览" Style="{ThemeResource BodyStrongTextBlockStyle}"/>
                         <Border Padding="12" CornerRadius="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                            <TextBlock x:Name="MiniPreviewText" TextWrapping="Wrap"/>
+                            <StackPanel Spacing="8">
+                                <TextBlock x:Name="MiniPreviewText" TextWrapping="Wrap"/>
+                                <ToggleSwitch x:Name="MiniDemoSwitch" Header="预览示例数据" Toggled="MiniDemo_Toggled"/>
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>

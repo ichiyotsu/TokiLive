@@ -33,6 +33,17 @@ public sealed partial class OverlayWindow : Window
     // 淡出中的卡片留在 Host 原位播完才移除，所以 Render() 不能再 Children.Clear()。
     readonly Dictionary<ChatLine, Border> _liveCards = new();
     readonly List<Border> _fadingCards = new();
+    Border? _emptyCard;
+    Border? _statsCard;
+    bool _statsPreview;
+    internal static OverlayStats PreviewStats { get; } = new(1234, 48, 321, "1.2万人看过");
+    public void SetStatsPreview(bool enabled)
+    {
+        _statsPreview = enabled;
+        _statsKey = null;
+        Render();
+    }
+    (OverlayStats Stats, bool Vertical, bool Compact, double Width, double Height)? _statsKey;
     // blur 入场：卡片 → 真模糊覆盖层（表面 / 效果刷 / 精灵视觉），播完即撤。
     readonly Dictionary<Border, (CompositionVisualSurface Surface, CompositionEffectBrush Brush, SpriteVisual Sprite)> _blurOverlays = new();
 
@@ -70,6 +81,10 @@ public sealed partial class OverlayWindow : Window
             AppWindow.Move(new Windows.Graphics.PointInt32(_drag.Value.X + cursor.Value.X - _start.Value.X, _drag.Value.Y + cursor.Value.Y - _start.Value.Y));
         };
         Root.PointerReleased += (_, _) => { _drag = null; _start = null; };
+        AppWindow.Changed += (_, args) =>
+        {
+            if (_kind != Kind.Lyrics && args.DidSizeChange) Render(resetVisuals: _kind == Kind.Danmaku);
+        };
         Render();
     }
 
@@ -90,7 +105,7 @@ public sealed partial class OverlayWindow : Window
             // 1.3.1 默认给了 420x160 的竖卡片，数字只占一行、下面全是空的。
             // 弹幕窗默认 420x640（1.2.0），1.3.1 的 420x280 装不下 8 条卡片。
             w = _kind == Kind.Lyrics ? 760 : _kind == Kind.Live ? 460 : 420;
-            h = _kind == Kind.Live ? 64 : _kind == Kind.Lyrics ? 120 : 640;
+            h = _kind == Kind.Live ? (state.MiniPills ? 142 : 64) : _kind == Kind.Lyrics ? 120 : 640;
         }
         // 1.2.0 恢复窗口位置时会钳制到当前显示器工作区；1.3.1 不做，
         // 换显示器/改分辨率后窗口可能落在屏外找不回来。
@@ -156,66 +171,84 @@ public sealed partial class OverlayWindow : Window
             // 弹幕贴底、左对齐，窗口其余部分保持透明，不铺黑底。
             Host.VerticalAlignment = VerticalAlignment.Bottom;
             Host.HorizontalAlignment = HorizontalAlignment.Left;
-            Host.MaxWidth = 560;
+            Host.MaxWidth = Math.Clamp(Root.ActualWidth > 0 ? Root.ActualWidth - 16 : 560, 1, 560);
             Host.MinWidth = 0;
             Host.Margin = new Thickness(8);
             Host.Spacing = 8;
         }
     }
 
-    public void Render()
+    public bool HasRenderedExpiry()
+    {
+        var now = DateTimeOffset.UtcNow;
+        return _kind != Kind.Lyrics && _liveCards.Keys.Any(line => OverlayWindowPolicy.Expired(
+            line.At, now, _kind == Kind.Live ? LiveService.PillLifetime.TotalSeconds : LiveService.LifetimeOf(line)));
+    }
+
+    public void Render(bool resetVisuals = false)
     {
         var state = AppState.Current;
         var now = DateTimeOffset.UtcNow;
         ConfigureHost();
-        if (_kind == Kind.Danmaku)
+        if (_kind != Kind.Lyrics)
         {
-            // 逐条过期：LiveService.LifetimeOf 用 DurationSeconds（醒目留言按
-            // B 站 time 字段延长，取 max(30 秒, duration)）；MainWindow 的
-            // 1 秒过期定时器（HasExpired，同一条规则）会推着 Render 重绘。
-            // LifetimeOf 可能返回 PositiveInfinity（DanmakuLifetime=0，不消失）：
-            // 不能 TimeSpan.FromSeconds(infinity)，会抛 OverflowException，
-            // 所以这里直接比秒数。
-            var lines = LiveService.Lines.Where(l => (now - l.At).TotalSeconds <= LiveService.LifetimeOf(l)).TakeLast(Math.Max(1, state.MaxMessages)).ToList();
-            // #25：消失的行（过期、被顶掉）先摘出来播淡出，淡出中的卡片
-            // 留在 Host 原位播完才移除；其余旧卡片清掉重建。
-            BeginFadeOutFor(_liveCards.Keys.Where(l => !lines.Contains(l)).ToList());
-            SweepNonFading();
-            if (lines.Count == 0 && _fadingCards.Count == 0) Host.Children.Add(EmptyState(state));
-            // 已经不在列表里的行（过期、被顶掉）从已播集合里清掉，
-            // 免得集合一直长。只给第一次渲染的新行播入场动画。
-            _animated.RemoveWhere(l => !lines.Contains(l));
+            var live = _kind == Kind.Live;
+            List<ChatLine> lines = live && !state.MiniPills ? [] : OverlayWindowPolicy.Active(
+                live ? LiveService.Pills : LiveService.Lines, now, line => line.At,
+                line => live ? LiveService.PillLifetime.TotalSeconds : LiveService.LifetimeOf(line),
+                live ? state.MiniMax : state.MaxMessages);
+            var wanted = new HashSet<ChatLine>(lines);
+            BeginFadeOutFor(_liveCards.Keys.Where(line => !wanted.Contains(line)).ToList());
+            if (resetVisuals)
+            {
+                foreach (var card in _liveCards.Values) Host.Children.Remove(card);
+                _liveCards.Clear();
+                if (_emptyCard != null) Host.Children.Remove(_emptyCard);
+                _emptyCard = null;
+                _statsKey = null;
+            }
+
+            if (live && state.MiniStats)
+            {
+                var size = AppWindow.Size;
+                var vertical = OverlayWindowPolicy.Vertical(state.MiniLayout, size.Width, size.Height);
+                var key = (_statsPreview ? PreviewStats : LiveService.Stats, vertical, state.MiniPills, (double)size.Width, (double)size.Height);
+                if (_statsCard == null || !_statsKey.HasValue || _statsKey.Value != key)
+                {
+                    if (_statsCard != null) Host.Children.Remove(_statsCard);
+                    _statsCard = StatsBar(state, key.Item1, vertical, compact: state.MiniPills);
+                    _statsKey = key;
+                    Host.Children.Insert(0, _statsCard);
+                }
+            }
+            else if (_statsCard != null)
+            {
+                Host.Children.Remove(_statsCard);
+                _statsCard = null;
+                _statsKey = null;
+            }
+
+            if (lines.Count != 0 || _fadingCards.Count != 0 || (live && !state.MiniPills))
+            {
+                if (_emptyCard != null) Host.Children.Remove(_emptyCard);
+                _emptyCard = null;
+            }
+            else if (_emptyCard == null)
+            {
+                _emptyCard = live
+                    ? EmptyState(state, "等待互动", "进场、关注、点赞和分享出现在这里")
+                    : EmptyState(state);
+                Host.Children.Add(_emptyCard);
+            }
+
+            _animated.RemoveWhere(line => !wanted.Contains(line));
             foreach (var line in lines)
             {
-                var card = Card(line, state);
-                _liveCards[line] = card;
-                if (_animated.Add(line)) AnimateCard(card, line, state);
-                Host.Children.Add(card);
-            }
-        }
-        else if (_kind == Kind.Live)
-        {
-            // 1.2.0 的实时窗互动（进场/关注/点赞/分享）6 秒后淡出、最多 5 条。
-            // 这里按 LiveService.PillLifetime（6 秒，和 HasExpired 同一条规则）过滤，
-            // 消失的 pill 和弹幕一样播 #25 的淡出。
-            var pills = state.MiniPills
-                ? LiveService.Pills.Where(l => now - l.At <= LiveService.PillLifetime).TakeLast(Math.Max(1, state.MiniMax)).ToList()
-                : new List<ChatLine>();
-            BeginFadeOutFor(_liveCards.Keys.Where(l => !pills.Contains(l)).ToList());
-            SweepNonFading();
-            // 1.2.0 的 miniStats 关掉就不画数据栏；miniLayout 'v' 是竖排数据栏，
-            // 'auto' 按窗口宽高比（宽/高 > 1.8 算横条，和 1.2.0 overlay.js 的 layout() 一样）。
-            if (state.MiniStats)
-            {
-                var vertical = state.MiniLayout == "v" || (state.MiniLayout == "auto" && AppWindow.Size.Height > 0 && AppWindow.Size.Width / (double)AppWindow.Size.Height <= 1.8);
-                Host.Children.Insert(0, StatsBar(state, vertical, compact: state.MiniPills));
-            }
-            if (state.MiniPills && pills.Count == 0 && _fadingCards.Count == 0) Host.Children.Add(EmptyState(state, "等待互动", "进场、关注、点赞和分享出现在这里"));
-            foreach (var line in pills)
-            {
+                if (_liveCards.ContainsKey(line)) continue;
                 var card = Card(line, state);
                 _liveCards[line] = card;
                 Host.Children.Add(card);
+                if (!live && _animated.Add(line)) AnimateCard(card, line, state);
             }
         }
         else
@@ -270,7 +303,7 @@ public sealed partial class OverlayWindow : Window
 
     // #25 淡出：消失的行播 0.8 秒淡出（透明度 →0、左移 24px、缩到 0.92，
     // 和 1.2.0 的 .msg.out 一致），播完才从 Host 里移除。
-    // 淡出中的卡片不参与 SweepNonFading 的清理；播完靠 Storyboard.Completed
+    // 淡出中的卡片留在原窗，播完靠 Storyboard.Completed
     // 自己摘掉，窗口关掉时实例跟着销毁，不留后台计时器。
     void BeginFadeOutFor(List<ChatLine> gone)
     {
@@ -283,13 +316,6 @@ public sealed partial class OverlayWindow : Window
             _fadingCards.Add(card);
             FadeOutCard(card);
         }
-    }
-
-    void SweepNonFading()
-    {
-        for (var i = Host.Children.Count - 1; i >= 0; i--)
-            if (Host.Children[i] is Border b && _fadingCards.Contains(b)) continue;
-            else Host.Children.RemoveAt(i);
     }
 
     void FadeOutCard(Border card)
@@ -320,6 +346,7 @@ public sealed partial class OverlayWindow : Window
         {
             _fadingCards.Remove(card);
             Host.Children.Remove(card);
+            if (_fadingCards.Count == 0 && _liveCards.Count == 0) Render();
         };
         sb.Begin();
     }
@@ -1048,7 +1075,7 @@ public sealed partial class OverlayWindow : Window
 
     // 1.0.0 overlay.css 的 #stats：横条是胶囊，标签和数字分开，窗口其余部分透明。
     // 不再用一张带假头像「实」的弹幕卡把整扇窗涂满。
-    Border StatsBar(AppState state, bool vertical, bool compact)
+    Border StatsBar(AppState state, OverlayStats stats, bool vertical, bool compact)
     {
         var dark = IsCardDark(state);
         var transparent = string.Equals(state.CardThemeMode, "transparent", StringComparison.OrdinalIgnoreCase);
@@ -1098,7 +1125,7 @@ public sealed partial class OverlayWindow : Window
         var panel = new StackPanel
         {
             Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal,
-            Spacing = vertical ? 1 : 12,
+            Spacing = vertical ? 2 : winW < 320 ? 6 : 12,
             HorizontalAlignment = vertical ? HorizontalAlignment.Left : HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -1125,10 +1152,12 @@ public sealed partial class OverlayWindow : Window
             });
             panel.Children.Add(row);
         }
-        Add(vertical ? "点赞" : "本场点赞", FormatCount(LiveService.Likes));
-        Add("弹幕", FormatCount(LiveService.Danmaku));
-        Add(vertical ? "在线" : "当前在线", FormatCount(LiveService.Online));
-        if (vertical && !string.IsNullOrWhiteSpace(LiveService.Watched)) Add("看过", LiveService.Watched);
+        Add(_statsPreview ? "示例点赞" : vertical ? "点赞" : "本场点赞", OverlayStats.Format(stats.Likes));
+        Add("弹幕", OverlayStats.Format(stats.Danmaku));
+        var audience = stats.Audience;
+        Add(!vertical && audience.Caption == "在线" ? "当前在线" : audience.Caption, audience.Value);
+        if (vertical && stats.Online.HasValue && !string.IsNullOrWhiteSpace(stats.Watched))
+            Add("看过", stats.Watched.Replace("人看过", ""));
         // 圆角就是圆角：Corner==0 是直角矩形，不再按旧逻辑换成半高胶囊。
         var radius = state.Corner;
         return new Border
@@ -1137,9 +1166,9 @@ public sealed partial class OverlayWindow : Window
             BorderBrush = new SolidColorBrush(line),
             BorderThickness = transparent ? new Thickness(0) : new Thickness(1),
             CornerRadius = new CornerRadius(radius),
-            Padding = new Thickness(vertical ? 16 : 18, vertical ? 10 : 0, vertical ? 16 : 18, vertical ? 10 : 0),
+            Padding = new Thickness(vertical ? 12 : winW < 320 ? 6 : 12, vertical ? 8 : 0, vertical ? 12 : winW < 320 ? 6 : 12, vertical ? 8 : 0),
             MinHeight = compact || vertical ? 0 : barH,
-            Height = compact ? 42 : vertical ? double.NaN : barH,
+            Height = vertical ? double.NaN : barH,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = compact ? VerticalAlignment.Top : VerticalAlignment.Stretch,
             Margin = compact ? new Thickness(6, 6, 6, 0) : new Thickness(0),

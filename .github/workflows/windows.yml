@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - name: Exercise overlay event and statistics fixtures
+        run: dotnet run --project windows/winui/tests/OverlayPolicy/OverlayPolicy.csproj -c Release
       - name: Publish unpackaged self-contained app
         id: publish
         shell: pwsh

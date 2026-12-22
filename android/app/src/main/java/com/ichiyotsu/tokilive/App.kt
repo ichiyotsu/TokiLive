@@ -5,6 +5,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -87,14 +89,41 @@ fun TokiApp(vm: LiveViewModel, initialTab: Int = 0) {
 fun LiveScreen(vm: LiveViewModel, topPadding: Dp, bottomPadding: Dp) {
     val status by vm.client.status.collectAsState()
     val list = rememberLazyListState()
-    LaunchedEffect(vm.messages.size) { if (vm.messages.isNotEmpty()) list.animateScrollToItem(vm.messages.size - 1) }
-    LazyColumn(state = list, contentPadding = PaddingValues(start = TokiSpacing.pageMargin, end = TokiSpacing.pageMargin, top = topPadding + TokiSpacing.sm, bottom = bottomPadding), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-        item(key = "room") { RoomCard(vm, status) }
-        // 房间卡与首条消息之间 16dp（卡片间距）；消息与消息之间 8dp 保留，
-        // 直播流密度是有意的选择。
-        item(key = "gap") { Spacer(Modifier.height(TokiSpacing.sm)) }
-        items(vm.messages, key = { it.id }) { m -> Box(Modifier.animateItem()) { MsgCard(m) } }
+    val scope = rememberCoroutineScope()
+    val canJump by remember { derivedStateOf { list.canScrollForward } }
+    var followNewest by rememberSaveable { mutableStateOf(true) }
+    val newest = vm.messages.lastOrNull()?.id
+    LaunchedEffect(newest, followNewest) {
+        if (newest != null && followNewest) list.scrollToItem(vm.messages.size + 1)
     }
+    Box(Modifier.fillMaxSize()) {
+        val dragged by list.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(dragged, list.canScrollForward) {
+            if (dragged) followNewest = !list.canScrollForward
+            else if (!list.canScrollForward) followNewest = true
+        }
+        LazyColumn(
+            state = list,
+            contentPadding = PaddingValues(
+                start = TokiSpacing.pageMargin, end = TokiSpacing.pageMargin,
+                top = topPadding + TokiSpacing.sm,
+                bottom = bottomPadding + if (canJump && !followNewest) 56.dp else 0.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(key = "room") { RoomCard(vm, status) }
+            item(key = "gap") { Spacer(Modifier.height(TokiSpacing.sm)) }
+            items(vm.messages, key = { it.id }) { m -> Box(Modifier.animateItem()) { MsgCard(m) } }
+        }
+        if (canJump && !followNewest && newest != null) {
+            FilledTonalButton(
+                onClick = { followNewest = true; scope.launch { list.scrollToItem(vm.messages.size + 1) } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = TokiSpacing.pageMargin, bottom = bottomPadding),
+            ) { Text("回到最新弹幕") }
+        }
+    }
+
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -180,6 +209,7 @@ fun StatsScreen(vm: LiveViewModel, topPadding: Dp, bottomPadding: Dp) {
     val st by vm.client.stats.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = TokiSpacing.pageMargin).padding(top = topPadding + TokiSpacing.sm, bottom = bottomPadding), verticalArrangement = Arrangement.spacedBy(TokiSpacing.lg)) {
         val cs = MaterialTheme.colorScheme
+        if (vm.demoMode) Text("示例数据", style = MaterialTheme.typography.labelLarge)
         listOf(Triple("本场点赞", st.likes, "favorite"), Triple("弹幕", st.danmaku, "chat_bubble"), Triple("当前在线", st.online, "group")).forEachIndexed { i, (label, v, ic) ->
             val (c, on) = listOf(cs.primaryContainer to cs.onPrimaryContainer, cs.secondaryContainer to cs.onSecondaryContainer, cs.tertiaryContainer to cs.onTertiaryContainer)[i]
             Surface(shape = TokiCardShape, color = c, contentColor = on, modifier = Modifier.fillMaxWidth()) {
