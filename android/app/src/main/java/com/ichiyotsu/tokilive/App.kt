@@ -16,11 +16,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,77 +30,49 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
+private enum class LiveDestination(val title: String, val icon: String) {
+    Live("直播", "live_tv"), Stats("直播间数据", "bar_chart"), Settings("设置", "settings"),
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TokiApp(vm: LiveViewModel, initialTab: Int = 0) {
-    var tab by rememberSaveable { mutableIntStateOf(initialTab) }
-    val backdropBlur = true
-    val frostedChrome = backdropBlur && TokiBlurCapability.canSampleInWindow
-    val hazeState = rememberHazeState()
-    val glass = tokiChrome(hazeState, backdropBlur)
-    // 底栏胶囊的玻璃单独走内容源采样：胶囊宽度随标签展开/收起连续
-    // 变化，平台窗口背景采样在尺寸动画里边缘会发黑（见 Glass.kt）。
-    val barGlass = tokiContentChrome(hazeState, backdropBlur)
-    val density = LocalDensity.current
-    val navBarInset = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-    var measuredBarTotal by remember { mutableStateOf<Dp?>(null) }
-    var topBarHeight by remember { mutableStateOf(0.dp) }
-    val barTotal = measuredBarTotal ?: (BottomBarCapsuleHeight + 8.dp + navBarInset)
-    val bottomContentPadding: Dp = barTotal + TokiSpacing.contentGap
-    val titles = listOf("tokilive", "直播间数据", "设置")
-    val actionDescription = if (vm.connected) "断开直播" else "连接或预览"
-    val onAction = { if (vm.room.isBlank()) vm.demo() else vm.toggle() }
-    val actionIcon = if (vm.connected) "stop" else "play_arrow"
-
+    var tab by rememberSaveable { mutableIntStateOf(initialTab.coerceIn(0, LiveDestination.entries.lastIndex)) }
+    val savedDestinations = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val destination = LiveDestination.entries[tab]
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val expanded = maxWidth >= TokiSpacing.expandedWindow
-        val contentBottom = if (expanded) navBarInset + TokiSpacing.contentGap else bottomContentPadding
         Row(Modifier.fillMaxSize()) {
-            if (expanded) {
-                ExpressiveNavRail(tab, { tab = it }, actionDescription, onAction, actionIcon, glass, solidFill = !frostedChrome)
+            if (expanded) NavigationRail(windowInsets = NavigationRailDefaults.windowInsets) {
+                LiveDestination.entries.forEachIndexed { index, item ->
+                    NavigationRailItem(
+                        selected = tab == index, onClick = { tab = index },
+                        icon = { Symbol(item.icon) }, label = { Text(item.title) },
+                    )
+                }
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
-                CompositionLocalProvider(LocalHazeState provides hazeState, LocalBackdropBlur provides backdropBlur) {
-                    Scaffold(
-                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                        topBar = {
-                            OverlayTitleHeader(
-                                title = titles[tab],
-                                onBack = null,
-                                onHeightMeasured = { topBarHeight = it },
-                                backdropBlur = backdropBlur,
-                                hazeState = hazeState,
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                topBar = { TopAppBar(title = { Text(destination.title) }) },
+                bottomBar = {
+                    if (!expanded) NavigationBar {
+                        LiveDestination.entries.forEachIndexed { index, item ->
+                            NavigationBarItem(
+                                selected = tab == index, onClick = { tab = index },
+                                icon = { Symbol(item.icon) }, label = { Text(item.title) },
                             )
-                        },
-                    ) { _ ->
-                        Box(Modifier.fillMaxSize()) {
-                            val ms = MaterialTheme.motionScheme
-                            val eIn = ms.defaultEffectsSpec<Float>(); val sIn = ms.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>(); val eOut = ms.fastEffectsSpec<Float>()
-                            AnimatedContent(tab, transitionSpec = {
-                                (fadeIn(eIn) + slideInHorizontally(sIn) { it / 14 }) togetherWith fadeOut(eOut)
-                            }, modifier = Modifier.fillMaxSize().hazeSource(hazeState).background(tokiPageBackground()), label = "tab") { t: Int ->
-                                when (t) {
-                                    0 -> LiveScreen(vm, topBarHeight, contentBottom)
-                                    1 -> StatsScreen(vm, topBarHeight, contentBottom)
-                                    else -> SettingsScreen(vm, topBarHeight, contentBottom)
-                                }
-                            }
-                            if (!expanded) {
-                                Row(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .onSizeChanged { size -> measuredBarTotal = with(density) { size.height.toDp() } }
-                                        .navigationBarsPadding()
-                                        .padding(bottom = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    ExpressiveBottomBar(tab, { tab = it }, barGlass, solidStroke = !frostedChrome)
-                                    ExpressiveAction(actionIcon, actionDescription, onAction, glass, solidFill = !frostedChrome)
-                                }
+                        }
+                    }
+                },
+            ) { padding ->
+                Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                        savedDestinations.SaveableStateProvider(destination.name) {
+                            when (destination) {
+                                LiveDestination.Live -> LiveScreen(vm, 0.dp, TokiSpacing.contentGap)
+                                LiveDestination.Stats -> StatsScreen(vm, 0.dp, TokiSpacing.contentGap)
+                                LiveDestination.Settings -> SettingsScreen(vm, 0.dp, TokiSpacing.contentGap)
                             }
                         }
                     }
@@ -132,10 +105,21 @@ fun RoomCard(vm: LiveViewModel, status: String) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(vm.room, { vm.room = it.filter(Char::isDigit) }, Modifier.weight(1f), label = { Text("房间号") }, singleLine = true, shape = RoundedCornerShape(16.dp),
                     leadingIcon = { Symbol("live_tv") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), enabled = !vm.connected)
-                if (vm.connected && status.startsWith("正在")) LoadingIndicator(Modifier.size(48.dp))
-                else Button(onClick = { vm.toggle() }, shapes = ButtonDefaults.shapes(), modifier = Modifier.height(56.dp)) { Text(if (vm.connected) "断开" else "连接", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+                Button(
+                    onClick = { vm.toggle() },
+                    enabled = vm.connected || vm.room.isNotBlank(),
+                    shapes = ButtonDefaults.shapes(),
+                ) { Text(if (vm.connected) "断开" else "连接") }
             }
-            Text(if (vm.connected) "房间 ${vm.room} · $status" else "弹幕预览", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (vm.connected && status.startsWith("正在")) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            Text(
+                if (vm.connected) "房间 ${vm.room} · $status" else "填写房间号连接直播，也可以先预览示例弹幕。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            if (!vm.connected) TextButton(onClick = vm::demo) { Text("预览示例弹幕") }
         }
     }
 }
@@ -194,19 +178,17 @@ fun MsgCard(m: LiveMsg) {
 @Composable
 fun StatsScreen(vm: LiveViewModel, topPadding: Dp, bottomPadding: Dp) {
     val st by vm.client.stats.collectAsState()
-    val inf = rememberInfiniteTransition(label = "m")
-    val p by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
-    val rot by inf.animateFloat(0f, 360f, infiniteRepeatable(tween(12000, easing = LinearEasing)), label = "r")
-    val shapes = remember { listOf(morphOf(MaterialShapes.Cookie9Sided, MaterialShapes.Clover4Leaf), morphOf(MaterialShapes.Sunny, MaterialShapes.SoftBurst), morphOf(MaterialShapes.Pill, MaterialShapes.Cookie6Sided)) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = TokiSpacing.pageMargin).padding(top = topPadding + TokiSpacing.sm, bottom = bottomPadding), verticalArrangement = Arrangement.spacedBy(TokiSpacing.lg)) {
         val cs = MaterialTheme.colorScheme
         listOf(Triple("本场点赞", st.likes, "favorite"), Triple("弹幕", st.danmaku, "chat_bubble"), Triple("当前在线", st.online, "group")).forEachIndexed { i, (label, v, ic) ->
             val (c, on) = listOf(cs.primaryContainer to cs.onPrimaryContainer, cs.secondaryContainer to cs.onSecondaryContainer, cs.tertiaryContainer to cs.onTertiaryContainer)[i]
             Surface(shape = TokiCardShape, color = c, contentColor = on, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(TokiSpacing.xl), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TokiSpacing.lg)) {
-                    Box(Modifier.size(64.dp).clip(MorphShape(shapes[i], p, rot)).background(on), contentAlignment = Alignment.Center) { Symbol(ic, filled = true, tint = c, size = 24.dp) }
+                    Surface(shape = CircleShape, color = on, modifier = Modifier.size(48.dp)) {
+                        Box(contentAlignment = Alignment.Center) { Symbol(ic, filled = true, tint = c, size = 24.dp) }
+                    }
                     Column { Text(label, style = MaterialTheme.typography.titleMedium)
-                        AnimatedContent(v, transitionSpec = { (slideInVertically { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut()) }, label = "n") { Text("%,d".format(it), style = MaterialTheme.typography.displayMediumEmphasized) } }
+                        Text("%,d".format(v), style = MaterialTheme.typography.headlineLarge) }
                 }
             }
         }
@@ -228,18 +210,15 @@ private fun SettingsGroup(content: @Composable () -> Unit) {
 /** 设置行：64dp 高，20dp 主色图标，标题 titleMedium 粗体 + 可选的 bodyMedium 说明。 */
 @Composable
 private fun SettingRow(icon: String, title: String, note: String? = null, trailing: @Composable () -> Unit = {}, onClick: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().height(64.dp).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = TokiSpacing.xl),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Symbol(icon, size = 20.dp, tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.size(TokiSpacing.md))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (note != null) Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        trailing()
-    }
+    val supporting: (@Composable () -> Unit)? = if (note == null) null else { { Text(note) } }
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = supporting,
+        leadingContent = { Symbol(icon, size = 20.dp, tint = MaterialTheme.colorScheme.primary) },
+        trailingContent = trailing,
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -252,12 +231,22 @@ fun SettingsScreen(vm: LiveViewModel, topPadding: Dp, bottomPadding: Dp) {
         }
         SectionTitle("外观")
         SettingsGroup {
+            var expanded by remember { mutableStateOf(false) }
+            val labels = listOf("系统", "浅色", "深色")
             SettingRow("dark_mode", "主题", trailing = {
-                Row(horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-                    listOf("系统", "浅色", "深色").forEachIndexed { i, l -> ToggleButton(checked = vm.themeMode == i, onCheckedChange = { vm.themeMode = i; vm.save() },
-                        shapes = when (i) { 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes(); 2 -> ButtonGroupDefaults.connectedTrailingButtonShapes(); else -> ButtonGroupDefaults.connectedMiddleButtonShapes() },
-                        contentPadding = PaddingValues(horizontal = 12.dp)) { Text(l) } }
-                } })
+                Box {
+                    TextButton(onClick = { expanded = true }) { Text(labels.getOrElse(vm.themeMode) { labels.first() }) }
+                    DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                        labels.forEachIndexed { index, label ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                leadingIcon = if (vm.themeMode == index) ({ Symbol("check") }) else null,
+                                onClick = { vm.themeMode = index; vm.save(); expanded = false },
+                            )
+                        }
+                    }
+                }
+            })
             SettingRow("palette", "动态取色", "跟随系统壁纸颜色（Material You）", trailing = { Switch(vm.dynamicColor, { vm.dynamicColor = it; vm.save() }, thumbContent = { if (vm.dynamicColor) Symbol("check", size = 16.dp) }) })
         }
         SectionTitle("显示的消息")

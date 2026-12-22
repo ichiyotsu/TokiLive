@@ -4,7 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Tokilive"
-    Title="TokiLive · 设置">
+    Title="TokiLive">
     <!-- 顶栏透明：标题栏由系统单独画的有色条改成内容延伸进标题栏
          （见 NativeWin.ApplyMain），这一行就是那条顶栏——背景透明，
          Mica / Acrylic 直接透出来，上面只放标题文字，不加任何实色条。
@@ -15,12 +15,12 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <Grid Background="Transparent" PointerPressed="TitleBarRow_PointerPressed">
-            <TextBlock Text="TokiLive · 设置" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+            <TextBlock Text="TokiLive" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
         </Grid>
         <!-- IsTitleBarAutoPaddingEnabled 关掉：顶栏已经在上面单独占了 32px，
              再垫一层标题栏高度会把页眉顶出视口。ItemInvoked 和 SelectionChanged
              都走同一套翻页，底栏齿轮不依赖选中项变化也能打开。 -->
-        <NavigationView Grid.Row="1" x:Name="Nav" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" IsTitleBarAutoPaddingEnabled="False" PaneDisplayMode="LeftCompact" SelectionChanged="Nav_SelectionChanged" ItemInvoked="Nav_ItemInvoked" OpenPaneLength="196" CompactPaneLength="52">
+        <NavigationView Grid.Row="1" x:Name="Nav" IsBackButtonVisible="Collapsed" IsSettingsVisible="False" IsTitleBarAutoPaddingEnabled="False" PaneDisplayMode="Auto" ExpandedModeThresholdWidth="1008" CompactModeThresholdWidth="640" SelectionChanged="Nav_SelectionChanged" ItemInvoked="Nav_ItemInvoked" OpenPaneLength="196" CompactPaneLength="52">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="连接" Tag="conn"><NavigationViewItem.Icon><SymbolIcon Symbol="Link"/></NavigationViewItem.Icon></NavigationViewItem>
                 <NavigationViewItem Content="弹幕面板" Tag="danmaku"><NavigationViewItem.Icon><SymbolIcon Symbol="Message"/></NavigationViewItem.Icon></NavigationViewItem>
@@ -31,7 +31,9 @@
             <NavigationView.FooterMenuItems>
                 <NavigationViewItem Content="设置" Tag="settings"><NavigationViewItem.Icon><SymbolIcon Symbol="Setting"/></NavigationViewItem.Icon></NavigationViewItem>
             </NavigationView.FooterMenuItems>
-            <local:FillSlot HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+            <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <local:FillSlot HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                 <ScrollViewer x:Name="PageConn" Padding="{StaticResource PagePadding}" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" VerticalScrollMode="Enabled">
                     <StackPanel Spacing="12" HorizontalAlignment="Stretch" MinWidth="{Binding ViewportWidth, ElementName=PageConn}">
                         <TextBlock Text="连接" Style="{ThemeResource TitleTextBlockStyle}"/>
@@ -39,12 +41,12 @@
                         <TextBlock Text="房间" Style="{ThemeResource BodyStrongTextBlockStyle}"/>
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <StackPanel Spacing="12">
-                                <TextBox x:Name="RoomBox" Header="房间号" PlaceholderText="直播间号"/>
+                                <TextBox x:Name="RoomBox" Header="房间号" PlaceholderText="直播间号" InputScope="Number"/>
                                 <TextBlock Text="改了房间号要点「连接」才会重连。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                 <Grid ColumnSpacing="8" RowSpacing="8">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                                    <Button Content="连接" Click="Connect_Click" HorizontalAlignment="Stretch"/>
+                                    <Button Content="连接" Style="{StaticResource AccentButtonStyle}" Click="Connect_Click" HorizontalAlignment="Stretch"/>
                                     <Button Content="断开" Grid.Column="1" Click="Disconnect_Click" HorizontalAlignment="Stretch"/>
                                     <Button Content="读取我的直播间" Grid.Row="1" Click="OwnRoom_Click" HorizontalAlignment="Stretch"/>
                                     <Button Content="扫码登录" Grid.Column="1" Grid.Row="1" Click="Qr_Click" HorizontalAlignment="Stretch"/>
@@ -57,7 +59,7 @@
                             <StackPanel Spacing="12">
                                 <Image x:Name="QrImage" Width="200" Height="200" Visibility="Collapsed"/>
                                 <TextBlock Text="扫码只把 Cookie 留在本机配置里，不会写入仓库或日志。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                <TextBox x:Name="CookieBox" Header="Cookie（手动粘贴，SESSDATA=… 这样一整串）" PlaceholderText="SESSDATA=…; bili_jct=…; DedeUserID=…"/>
+                                <PasswordBox x:Name="CookieBox" Header="Cookie（手动粘贴）" PlaceholderText="粘贴 Cookie 后保存" PasswordRevealMode="Hidden"/>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <Button Content="保存 Cookie" Click="SaveCookie_Click"/>
                                     <Button Content="退出登录" Click="Logout_Click"/>
@@ -672,7 +674,10 @@
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
-            </local:FillSlot>
+                </local:FillSlot>
+                <InfoBar x:Name="OperationFeedback" Grid.Row="1" Margin="24,0,24,12"
+                         IsOpen="False" IsClosable="True" AutomationProperties.Name="操作结果"/>
+            </Grid>
         </NavigationView>
     </Grid>
 </Window>

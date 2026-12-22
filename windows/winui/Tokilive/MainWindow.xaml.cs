@@ -260,7 +260,6 @@ public sealed partial class MainWindow : Window
         RoomBox.Text = s.Room;
         AccountText.Text = s.Account;
         StatusText.Text = s.Status;
-        CookieBox.Text = s.Cookie;
         LockHotkeyBox.Text = s.LockHotkey;
         _lastLockHotkey = s.LockHotkey;
         AvatarSwitch.IsOn = s.ShowAvatar;
@@ -991,23 +990,45 @@ public sealed partial class MainWindow : Window
         if (tag == "fullyrics") RenderFullLyrics();
     }
 
-    void Connect_Click(object sender, RoutedEventArgs e) { AppState.Current.Room = RoomBox.Text; LiveService.Connect(RoomBox.Text); }
+    void ShowFeedback(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
+    {
+        OperationFeedback.Severity = severity;
+        OperationFeedback.Message = message;
+        OperationFeedback.IsOpen = true;
+    }
+
+    void Connect_Click(object sender, RoutedEventArgs e)
+    {
+        var room = RoomBox.Text.Trim();
+        if (room.Length == 0 || room.Any(c => c < '0' || c > '9'))
+        {
+            ShowFeedback("请输入有效的数字房间号。", InfoBarSeverity.Warning);
+            RoomBox.Focus(FocusState.Programmatic);
+            return;
+        }
+        OperationFeedback.IsOpen = false;
+        AppState.Current.Room = room;
+        LiveService.Connect(room);
+    }
     void Disconnect_Click(object sender, RoutedEventArgs e) => LiveService.Stop();
     async void OwnRoom_Click(object sender, RoutedEventArgs e)
     {
         var (ok, message) = await LiveService.ReadOwnRoom();
-        StatusText.Text = ok ? "已读到房间 " + message : message;
+        ShowFeedback(ok ? "已读到房间 " + message : message, ok ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
         if (ok) { RoomBox.Text = message; AppState.Current.Room = message; AppState.Current.Save(); }
     }
     async void SaveCookie_Click(object sender, RoutedEventArgs e)
     {
         // #36：手动粘贴 Cookie，和扫码登录走同一条保存路径
         //（写 AppState.Cookie → 读账号昵称 → 落盘）。
-        AppState.Current.Cookie = CookieBox.Text.Trim();
+        var cookie = CookieBox.Password.Trim();
+        if (string.IsNullOrWhiteSpace(cookie)) { ShowFeedback("请先粘贴 Cookie。", InfoBarSeverity.Warning); return; }
+        AppState.Current.Cookie = cookie;
+        CookieBox.Password = "";
         AppState.Current.Save();
         await LiveService.RefreshAccount();
         AccountText.Text = AppState.Current.Account;
-        StatusText.Text = "已保存 Cookie";
+        ShowFeedback("已保存 Cookie", InfoBarSeverity.Success);
     }
 
     void Logout_Click(object sender, RoutedEventArgs e)
@@ -1017,9 +1038,9 @@ public sealed partial class MainWindow : Window
         AppState.Current.Cookie = "";
         AppState.Current.Account = "未登录";
         AppState.Current.Save();
-        CookieBox.Text = "";
+        CookieBox.Password = "";
         AccountText.Text = "未登录";
-        StatusText.Text = "已退出登录";
+        ShowFeedback("已退出登录", InfoBarSeverity.Success);
     }
 
     async void Qr_Click(object sender, RoutedEventArgs e)
@@ -1032,7 +1053,7 @@ public sealed partial class MainWindow : Window
             AccountText.Text = "已登录";
             QrImage.Visibility = Visibility.Collapsed;
         }));
-        StatusText.Text = message;
+        ShowFeedback(message, url == null ? InfoBarSeverity.Warning : InfoBarSeverity.Informational);
         if (url == null) return;
         var png = new PngByteQRCode(new QRCodeGenerator().CreateQrCode(url, QRCodeGenerator.ECCLevel.Q)).GetGraphic(8);
         using var stream = new InMemoryRandomAccessStream();
@@ -1260,7 +1281,7 @@ public sealed partial class MainWindow : Window
         var s = AppState.Current;
         var json = System.Text.Json.JsonSerializer.Serialize(new CardTheme(s.NameColor, s.TextColor, s.CardColor, s.CardFont, s.FontSize, s.Corner, s.CardOpacity, s.ShowAvatar));
         await Windows.Storage.FileIO.WriteTextAsync(file, json);
-        StatusText.Text = "已导出主题";
+        ShowFeedback("已导出主题", InfoBarSeverity.Success);
     }
 
     async void ImportTheme_Click(object sender, RoutedEventArgs e)
@@ -1272,15 +1293,15 @@ public sealed partial class MainWindow : Window
         if (file == null) return;
         CardTheme? theme;
         try { theme = System.Text.Json.JsonSerializer.Deserialize<CardTheme>(await Windows.Storage.FileIO.ReadTextAsync(file)); }
-        catch { StatusText.Text = "主题文件读不出来"; return; }
-        if (theme == null) { StatusText.Text = "主题文件读不出来"; return; }
+        catch { ShowFeedback("主题文件读不出来", InfoBarSeverity.Error); return; }
+        if (theme == null) { ShowFeedback("主题文件读不出来", InfoBarSeverity.Error); return; }
         _loading = true;
         NameColorBox.Text = theme.NameColor; TextColorBox.Text = theme.TextColor; CardColorBox.Text = theme.CardColor;
         SelectFont(CardFontBox, theme.CardFont); FontSlider.Value = theme.FontSize; CornerSlider.Value = theme.Corner;
         OpacitySlider.Value = theme.CardOpacity; AvatarSwitch.IsOn = theme.ShowAvatar;
         _loading = false;
         Pull();
-        StatusText.Text = "已导入主题";
+        ShowFeedback("已导入主题", InfoBarSeverity.Success);
     }
 
     void ResetBounds_Click(object sender, RoutedEventArgs e)
