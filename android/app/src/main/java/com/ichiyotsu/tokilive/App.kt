@@ -264,7 +264,7 @@ fun SettingsScreen(vm: LiveViewModel, topPadding: Dp, bottomPadding: Dp) {
             }
         }
         SectionTitle("更新")
-        UpdateCard(vm)
+        Text("Test.2 测试版，请从 TokiLive 的 Test 发布页手动更新。", style = MaterialTheme.typography.bodyMedium)
     }
     vm.qr?.let { url ->
         val bmp = remember(url) { val m = QRCodeWriter().encode(url, BarcodeFormat.QR_CODE, 512, 512); Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply { for (x in 0 until 512) for (y in 0 until 512) setPixel(x, y, if (m[x, y]) -0x1000000 else -1) } }

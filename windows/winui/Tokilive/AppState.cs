@@ -7,11 +7,12 @@ namespace Tokilive;
 
 public sealed class AppState : INotifyPropertyChanged
 {
-    public const string Version = "0.1.7";
+    public const string Version = "Test.2";
+    public const string DataFolder = "TokiLiveTest";
     public static AppState Current { get; } = Load();
 
     static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.Never };
-    static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "tokilive", "config.json");
+    static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), DataFolder, "config.json");
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? Changed;
@@ -169,7 +170,7 @@ public sealed class AppState : INotifyPropertyChanged
     bool hideFromTaskbar;
     bool obsCaptureCompat;
     bool obsEnabled;
-    int obsPort = 7788;
+    int obsPort = 7789;
     bool showDanmakuMsg = true;
     bool showGift = true;
     bool showSuperchat = true;
@@ -238,7 +239,7 @@ public sealed class AppState : INotifyPropertyChanged
     bool lyricWordByWord = true;
     string status = "未连接";
     string account = "未登录";
-    string updateMessage = "公开的 GitHub Releases。不需要令牌。";
+    string updateMessage = "Test.2 测试版，请从 TokiLive 的 Test 发布页手动更新。";
 
     public bool Allows(string type) => type switch
     {
@@ -282,7 +283,7 @@ public sealed class AppState : INotifyPropertyChanged
         {
             try
             {
-                var note = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tokilive", "logs", "settings.log");
+                var note = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), DataFolder, "logs", "settings.log");
                 Directory.CreateDirectory(Path.GetDirectoryName(note)!);
                 File.AppendAllText(note, DateTimeOffset.Now + " " + ex.Message + Environment.NewLine);
             }

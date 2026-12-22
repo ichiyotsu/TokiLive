@@ -8,29 +8,18 @@ android {
     compileSdk = 37
     buildToolsVersion = "37.0.0"
     defaultConfig {
-        applicationId = "com.ichiyotsu.tokilive"
+        applicationId = "com.ichiyotsu.tokilive.test"
         minSdk = 31
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.1.5"
-    }
-    signingConfigs {
-        val keystore = System.getenv("TOKILIVE_KEYSTORE")
-        if (!keystore.isNullOrBlank()) {
-            create("release") {
-                storeFile = file(keystore)
-                storePassword = System.getenv("TOKILIVE_STORE_PASSWORD")
-                keyAlias = System.getenv("TOKILIVE_KEY_ALIAS") ?: "tokilive"
-                keyPassword = System.getenv("TOKILIVE_KEY_PASSWORD")
-            }
-        }
+        versionCode = 2
+        versionName = "Test.2"
     }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfigs.findByName("release")?.let { signingConfig = it }
+
         }
     }
     buildFeatures { compose = true; buildConfig = true }

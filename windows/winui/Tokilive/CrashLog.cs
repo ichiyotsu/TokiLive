@@ -8,7 +8,7 @@ public static class CrashLog
 {
     public static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Tokilive", "logs", "crash.log");
+        AppState.DataFolder, "logs", "crash.log");
 
     public static void Write(Exception ex)
     {

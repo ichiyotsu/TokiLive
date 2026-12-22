@@ -1,7 +1,7 @@
-name: Android Codesign
+name: Android Test.2 staging
 on:
   push:
-    branches: [feature/codesign-native]
+    branches: [release-staging/tokilive-test-2]
   pull_request:
     paths: ['android/**', '.github/workflows/codesign-android.yml']
   workflow_dispatch:
@@ -22,9 +22,31 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platforms;android-37.0 build-tools;37.0.0
-      - run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon
+      - run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
+      - name: Verify unsigned Test package and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/test2-android"
+          mkdir -p "$dest"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$dest/TokiLive-Test.2-Android.unsigned.apk"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          apk="$dest/TokiLive-Test.2-Android.unsigned.apk"
+          "$tools/aapt" dump badging "$apk" > "$dest/apk-badging.txt"
+          grep -F "package: name='com.ichiyotsu.tokilive.test' versionCode='2' versionName='Test.2'" "$dest/apk-badging.txt"
+          grep -Fx "application-label:'TokiLiveTest'" "$dest/apk-badging.txt"
+          if "$tools/apksigner" verify "$apk"; then
+            echo "::error::Staging APK must remain unsigned"
+            exit 1
+          fi
+          (cd "$dest" && sha256sum TokiLive-Test.2-Android.unsigned.apk > SHA256SUMS.unsigned)
       - uses: actions/upload-artifact@v4
         with:
-          name: TokiLive-Codesign-debug
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: TokiLive-Test.2-android-unsigned
+          path: ${{ runner.temp }}/test2-android/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TokiLive-Test.2-robolectric-screenshots
+          path: android/app/build/shots/*.png
           if-no-files-found: error

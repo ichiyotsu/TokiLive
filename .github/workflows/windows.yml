@@ -44,7 +44,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $publish = "$env:RUNNER_TEMP\tokilive-publish"
-          $log = Join-Path $env:LOCALAPPDATA 'Tokilive\logs\crash.log'
+          $log = Join-Path $env:LOCALAPPDATA 'TokiLiveTest\logs\crash.log'
           Remove-Item $log -ErrorAction SilentlyContinue
           $proc = Start-Process -FilePath (Join-Path $publish 'Tokilive.exe') -WorkingDirectory $publish -PassThru
           $deadline = (Get-Date).AddSeconds(15)
@@ -66,21 +66,28 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: TokiLive-0.1.7-crash-log
+          name: TokiLive-Test.2-crash-log
           path: crash.log
           if-no-files-found: ignore
       - name: Portable zip
         shell: pwsh
-        run: Compress-Archive -Path "$env:RUNNER_TEMP\tokilive-publish\*" -DestinationPath TokiLive-0.1.7.zip
+        run: Compress-Archive -Path "$env:RUNNER_TEMP\tokilive-publish\*" -DestinationPath TokiLive-Test.2-Windows-x64-portable.zip
       - name: Installer
         shell: pwsh
         run: |
           choco install innosetup --no-progress -y
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DPublishDir=$env:RUNNER_TEMP\tokilive-publish" /O"$pwd" windows/winui/installer/tokilive.iss
+      - name: Hash Windows artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $items = @('TokiLive-Test.2-Windows-x64-portable.zip', 'TokiLive-Test.2-Windows-x64-setup.exe')
+          $items | ForEach-Object { "{0}  {1}" -f (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(), $_ } | Set-Content -Encoding utf8NoBOM SHA256SUMS.windows
       - uses: actions/upload-artifact@v4
         with:
-          name: TokiLive-0.1.7-windows
+          name: TokiLive-Test.2-windows-x64
           path: |
-            TokiLive-0.1.7.exe
-            TokiLive-0.1.7.zip
+            TokiLive-Test.2-Windows-x64-setup.exe
+            TokiLive-Test.2-Windows-x64-portable.zip
+            SHA256SUMS.windows
           if-no-files-found: error

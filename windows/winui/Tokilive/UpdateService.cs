@@ -22,6 +22,12 @@ public static class UpdateService
     public static async Task Check(bool download)
     {
         var state = AppState.Current;
+        if (AppState.Version.StartsWith("Test.", StringComparison.Ordinal))
+        {
+            LatestNotes = null;
+            state.UpdateMessage = "测试版请从 TokiLive 的 Test 发布页手动更新。";
+            return;
+        }
         LatestNotes = null;
         state.UpdateMessage = "正在检查…";
         try

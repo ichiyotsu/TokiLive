@@ -3,14 +3,14 @@
 #endif
 
 [Setup]
-AppId=com.ichiyotsu.tokilive
-AppName=TokiLive
-AppVersion=0.1.7
+AppId=com.ichiyotsu.tokilive.test
+AppName=TokiLiveTest
+AppVersion=Test.2
 AppPublisher=ichiyotsu
-DefaultDirName={autopf}\TokiLive
+DefaultDirName={autopf}\TokiLiveTest
 DisableDirPage=no
 DisableProgramGroupPage=yes
-OutputBaseFilename=TokiLive-0.1.7
+OutputBaseFilename=TokiLive-Test.2-Windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesAllowed=x64
@@ -24,7 +24,7 @@ SetupIconFile=..\Tokilive\appicon.ico
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\TokiLive"; Filename: "{app}\Tokilive.exe"
+Name: "{autoprograms}\TokiLiveTest"; Filename: "{app}\Tokilive.exe"
 
 [Run]
-Filename: "{app}\Tokilive.exe"; Description: "启动 TokiLive"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Tokilive.exe"; Description: "启动 TokiLiveTest"; Flags: nowait postinstall skipifsilent
