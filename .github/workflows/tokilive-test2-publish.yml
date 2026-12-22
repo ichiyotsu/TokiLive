@@ -1,0 +1,78 @@
+name: Publish verified TokiLive Test.2
+on:
+  push:
+    branches: [release-staging/tokilive-test-2]
+    paths: ['.github/workflows/tokilive-test2-publish.yml']
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-tokilive-test2
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release-staging/tokilive-test-2' && github.event.head_commit.message == 'Publish approved TokiLive Test.2 prerelease once'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify pinned artifacts and publish the approved prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/test2-release/windows" "$RUNNER_TEMP/test2-release/android"
+          cd "$RUNNER_TEMP/test2-release"
+          gh run download 50992062662 --name TokiLive-Test.2-windows-x64 --dir windows
+          gh run download 50998837044 --name TokiLive-Test.2-android-signed --dir android
+          cp android/TokiLive-Test.2-Android.apk windows/TokiLive-Test.2-Windows-x64-portable.zip windows/TokiLive-Test.2-Windows-x64-setup.exe .
+          cat > SHA256SUMS <<'SUMS'
+          6262c36581bbe0ae890f4ee31c1ea1c4cf29db33d2d19c2239fc8dd918743828  TokiLive-Test.2-Android.apk
+          5327ca11037aad7fa2af051c92ddadeffcdc1a3b9b8f731fd28c80d264626c5a  TokiLive-Test.2-Windows-x64-portable.zip
+          bb2a216844d55dd41c8bb991adefccde56c73490c5521d18c446b6ac07291caf  TokiLive-Test.2-Windows-x64-setup.exe
+          SUMS
+          sha256sum -c SHA256SUMS
+          grep -Fx 'Number of signers: 1' android/signature-report.txt
+          grep -Fx 'V3.0 Signer: certificate SHA-256 digest: 5731bc415204283bfe7522ec1e2a1c0b3629551b132cca20b3672f93643373dc' android/signature-report.txt
+          grep -F "package: name='com.ichiyotsu.tokilive.test' versionCode='2' versionName='Test.2'" android/apk-badging.txt
+          grep -Fx "application-label:'TokiLiveTest'" android/apk-badging.txt
+          if gh release view Test.2 > existing.txt 2> lookup-error.txt; then
+            echo 'Test.2 already exists; refusing to edit it.' >&2
+            exit 1
+          fi
+          grep -qi 'release not found' lookup-error.txt || { cat lookup-error.txt >&2; exit 1; }
+          cat > notes.txt <<'NOTES'
+          TokiLive Test.2 · 独立测试版，请勿覆盖正式版。
+
+          - Android：接入 Codesign 原生导航和设置，支持无登录预览示例弹幕。独立安装为 TokiLiveTest。
+          - Windows x64：原生 WinUI 3，调整了窄窗导航和操作提示。提供安装版与便携版，使用独立配置；Test.1 的设置不会自动迁移。
+
+          下载后可用 SHA256SUMS 校验。真实直播间和真机逐页验收尚未完成。
+          NOTES
+          gh release create Test.2 --target a3d7373e1b7cae1699c7857416094358f952f8ad --title Test.2 --draft --prerelease --latest=false --notes-file notes.txt \
+            TokiLive-Test.2-Android.apk TokiLive-Test.2-Windows-x64-portable.zip TokiLive-Test.2-Windows-x64-setup.exe SHA256SUMS
+          release_id="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[] | select(.tag_name == "Test.2" and .draft == true) | .id')"
+          [[ "$release_id" =~ ^[0-9]+$ ]]
+          # Draft lookup uses ID because the tag may not exist until publish.
+          gh api "repos/$GH_REPO/releases/$release_id" > release.json
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          expected = {
+              "TokiLive-Test.2-Android.apk", "TokiLive-Test.2-Windows-x64-portable.zip",
+              "TokiLive-Test.2-Windows-x64-setup.exe", "SHA256SUMS"
+          }
+          release = json.loads(Path("release.json").read_text())
+          assert release["draft"] and release["prerelease"] and release["name"] == "Test.2"
+          assert release["tag_name"] == "Test.2"
+          assert release["target_commitish"] == "a3d7373e1b7cae1699c7857416094358f952f8ad"
+          assets = release["assets"]
+          assert len(assets) == len(expected) and {asset["name"] for asset in assets} == expected
+          for asset in assets:
+              data = Path(asset["name"]).read_bytes()
+              assert asset["state"] == "uploaded" and asset["size"] == len(data)
+              assert asset["digest"] == "sha256:" + hashlib.sha256(data).hexdigest()
+          PY
+          gh release edit Test.2 --draft=false --prerelease --latest=false
+          gh release view Test.2 --json isDraft,isPrerelease,tagName,url --jq 'select(.isDraft == false and .isPrerelease == true and .tagName == "Test.2") | .url' | grep -Fx "https://github.com/ichiyotsu/TokiLive/releases/tag/Test.2"
