@@ -10,12 +10,23 @@ on:
         description: "Also attach the APK to this release tag (e.g. v0.1.2). Leave empty to only save a workflow artifact."
         required: false
         default: ""
+      sign_test2:
+        description: "Sign the pinned Test.2 APK with the dedicated key; only upload an Actions artifact."
+        type: boolean
+        required: false
+        default: false
+      test2_cert_sha256:
+        description: "Independently approved Test.2 certificate SHA-256 (64 hexadecimal digits)."
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
   apk:
+    if: github.ref != 'refs/heads/release-staging/tokilive-test-2' && inputs.sign_test2 != true
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -78,3 +89,86 @@ jobs:
           tag="${{ inputs.release_tag }}"
           if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
           gh release upload "$tag" "${{ steps.apk.outputs.path }}" --clobber
+
+  sign_test2:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release-staging/tokilive-test-2' && inputs.sign_test2 == true && inputs.release_tag == ''
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: build-tools;37.0.0
+      - name: Get and verify the pinned Test.2 unsigned payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPECTED_CERT: ${{ inputs.test2_cert_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_CERT" =~ ^[A-Fa-f0-9]{64}$ ]] || { echo 'An approved 64-character certificate SHA-256 is required.' >&2; exit 1; }
+          d="$RUNNER_TEMP/test2-signed"
+          mkdir -p "$d/input" "$d/output"
+          gh run download 50992062674 --name TokiLive-Test.2-android-unsigned --dir "$d/input"
+          apk="$d/input/TokiLive-Test.2-Android.unsigned.apk"
+          printf '%s  %s\n' fb90afc6c223af9d377d4fdc786da6e943f9dca65c114668af3c2232fc1a69f0 "$apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/aapt" dump badging "$apk" > "$d/input/badging.txt"
+          grep -F "package: name='com.ichiyotsu.tokilive.test' versionCode='2' versionName='Test.2'" "$d/input/badging.txt"
+          grep -Fx "application-label:'TokiLiveTest'" "$d/input/badging.txt"
+          if "$tools/apksigner" verify "$apk"; then echo 'Expected unsigned input' >&2; exit 1; fi
+          "$tools/zipalign" -P 16 -f 4 "$apk" "$d/input/aligned.apk"
+      - name: Sign with Test-only PKCS12 and verify before artifact upload
+        env:
+          TEST_KEY_B64: ${{ secrets.TOKILIVE_TEST_P12_B64_20261222 }}
+          TEST_KEY_PASSWORD: ${{ secrets.TOKILIVE_TEST_P12_PASSWORD_20261222 }}
+          EXPECTED_CERT: ${{ inputs.test2_cert_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$RUNNER_TEMP/test2-signed"
+          ks="$(mktemp "$RUNNER_TEMP/tokilive-test-XXXXXX.p12")"
+          trap 'rm -f -- "$ks"' EXIT
+          [[ -n "$TEST_KEY_B64" && -n "$TEST_KEY_PASSWORD" ]] || { echo 'Dedicated Test signing secrets are missing.' >&2; exit 1; }
+          printf '%s' "$TEST_KEY_B64" | tr -d '[:space:]' | base64 --decode > "$ks"
+          unset TEST_KEY_B64
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          out="$d/output/TokiLive-Test.2-Android.apk"
+          "$tools/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias tokilive-test --ks-pass env:TEST_KEY_PASSWORD --key-pass env:TEST_KEY_PASSWORD --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out "$out" "$d/input/aligned.apk"
+          unset TEST_KEY_PASSWORD
+          "$tools/apksigner" verify --verbose --print-certs "$out" > "$d/output/signature-report.txt"
+          grep -Eq '^Verified using v[23](\.1)? scheme .*: true' "$d/output/signature-report.txt"
+          mapfile -t certs < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$d/output/signature-report.txt")
+          [[ "${#certs[@]}" -eq 1 && "${certs[0],,}" == "${EXPECTED_CERT,,}" ]] || { echo 'Signing certificate mismatch.' >&2; exit 1; }
+          "$tools/zipalign" -c -P 16 4 "$out"
+          "$tools/aapt" dump badging "$out" > "$d/output/apk-badging.txt"
+          grep -F "package: name='com.ichiyotsu.tokilive.test' versionCode='2' versionName='Test.2'" "$d/output/apk-badging.txt"
+          grep -Fx "application-label:'TokiLiveTest'" "$d/output/apk-badging.txt"
+          python3 - "$d/input/TokiLive-Test.2-Android.unsigned.apk" "$out" <<'PY'
+          import hashlib
+          import sys
+          import zipfile
+
+          def payload(path):
+              with zipfile.ZipFile(path) as archive:
+                  entries = archive.namelist()
+                  if len(entries) != len(set(entries)):
+                      raise SystemExit("Duplicate APK payload path")
+                  return {name: hashlib.sha256(archive.read(name)).digest() for name in entries}
+
+          if payload(sys.argv[1]) != payload(sys.argv[2]):
+              raise SystemExit("Signed APK payload differs from pinned unsigned APK")
+          PY
+          (cd "$d/output" && sha256sum TokiLive-Test.2-Android.apk > SHA256SUMS.android)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TokiLive-Test.2-android-signed
+          path: ${{ runner.temp }}/test2-signed/output/*
+          if-no-files-found: error
