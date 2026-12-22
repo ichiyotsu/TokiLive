@@ -145,8 +145,20 @@ jobs:
           unset TEST_KEY_PASSWORD
           "$tools/apksigner" verify --verbose --print-certs "$out" > "$d/output/signature-report.txt"
           grep -Eq '^Verified using v[23](\.1)? scheme .*: true' "$d/output/signature-report.txt"
-          mapfile -t certs < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]+)$/\1/p' "$d/output/signature-report.txt")
-          [[ "${#certs[@]}" -eq 1 && "${certs[0],,}" == "${EXPECTED_CERT,,}" ]] || { echo 'Signing certificate mismatch.' >&2; exit 1; }
+          awk -v expected="${EXPECTED_CERT,,}" '
+            $0 == "Verifies" { verified++ }
+            /^Number of signers: / { counts++; if ($NF != "1") bad = 1 }
+            /certificate SHA-256 digest:/ {
+              digests++
+              if ($0 !~ /^(Signer #1 |V[0-9]+(\.[0-9]+)? Signer: )certificate SHA-256 digest: [[:xdigit:]]+$/ || tolower($NF) != expected) bad = 1
+            }
+            END {
+              if (verified != 1 || counts != 1 || digests < 1 || bad) {
+                print "Signing certificate verification failed: expected one signer with the pinned fingerprint." > "/dev/stderr"
+                exit 1
+              }
+            }
+          ' "$d/output/signature-report.txt"
           "$tools/zipalign" -c -P 16 4 "$out"
           "$tools/aapt" dump badging "$out" > "$d/output/apk-badging.txt"
           grep -F "package: name='com.ichiyotsu.tokilive.test' versionCode='2' versionName='Test.2'" "$d/output/apk-badging.txt"
